@@ -32,6 +32,8 @@ Versions in parentheses are where the work landed.
 - Edits and forks rewind at the CLI, so Claude keeps its memory instead of reading a pasted recap (v0.3.6)
 - Large attachments are sent once, not resent and re-billed every turn (v0.3.6)
 - A context meter that tracks your model's real limit (v0.3.6)
+- Computer use — Claude reads, clicks and types in other apps, asking before each one (v0.6.0)
+- Non-blocking inline questions — Claude asks, says what it's going with, and carries on until you answer (v1.0.0)
 
 ## Parity with the Claude Code CLI (shipped)
 
@@ -117,6 +119,7 @@ Versions in parentheses are where the work landed.
 - A contrast pass across the app — washed-out timestamps, paths and "+N more" labels made legible again (v0.2.3)
 - Light mode with real panel shadows and surfaces, instead of flat white (v0.2.3)
 - The conversation column recenters as panels open and close (v0.2.3)
+- Custom themes — built-in palettes, a live theme editor, and themes as shareable files in `~/.nyra/themes` (v0.9.0)
 
 ## Platform and reliability (shipped)
 
