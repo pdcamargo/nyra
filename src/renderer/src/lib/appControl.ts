@@ -101,7 +101,13 @@ const OPS: Record<string, Op> = {
     runCommand(String(args.command ?? ''), {
       // `undefined` means "flip it", which is not the same as `false`.
       on: typeof args.on === 'boolean' ? args.on : undefined,
-      agent: true
+      agent: true,
+      args:
+        args.args && typeof args.args === 'object' && !Array.isArray(args.args)
+          ? (args.args as Record<string, unknown>)
+          : undefined,
+      // The chat whose turn asked, for guards about the caller.
+      chatId: typeof args.sessionId === 'string' ? args.sessionId : null
     }),
 
   open_file: async (args) => {

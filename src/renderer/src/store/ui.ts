@@ -18,16 +18,18 @@ export type MainView = 'chat' | 'skills' | 'commands' | 'memory' | 'archived' | 
 
 /** Settings' left nav. Exported so anything that deep-links into a pane names a
  *  tab rather than firing a window event and hoping. */
-export type SettingsTab =
-  | 'general'
-  | 'appearance'
-  | 'model'
-  | 'permissions'
-  | 'system'
-  | 'shortcuts'
-  | 'mcp'
-  | 'advanced'
-  | 'about'
+export const SETTINGS_TABS = [
+  'general',
+  'appearance',
+  'model',
+  'permissions',
+  'system',
+  'shortcuts',
+  'mcp',
+  'advanced',
+  'about'
+] as const
+export type SettingsTab = (typeof SETTINGS_TABS)[number]
 
 /** The create/edit workspace dialog, when it is open. */
 export type WorkspaceDialogState = { mode: 'create' } | { mode: 'edit'; workspaceId: string }

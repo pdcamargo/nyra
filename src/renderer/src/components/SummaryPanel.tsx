@@ -320,7 +320,7 @@ export default function SummaryPanel(): React.JSX.Element | null {
   const dismissPip = useBrowserStore((s) => s.dismissPip)
   const controlling = useDesktopStore((s) => (session ? s.bySession[session.id]?.controlling : null) ?? null)
   const seen = useDesktopStore((s) => (session ? s.bySession[session.id]?.seen : null) ?? null)
-  const toggleRightPanel = useUiStore((s) => s.toggleRightPanel)
+  const setRightPanelOpen = useUiStore((s) => s.setRightPanelOpen)
   const changesKeys = useChordLabel('panel.right.changes')
   const [stat, setStat] = useState<Stat | null>(null)
   const [projectBranch, setProjectBranch] = useState('')
@@ -717,7 +717,9 @@ export default function SummaryPanel(): React.JSX.Element | null {
                 // Parks if the strip has not caught up yet, so this works
                 // whichever way the race goes.
                 usePanelTabsStore.getState().selectTab(session.id, browserKey(tab.tabId))
-                toggleRightPanel()
+                // Open, not toggle: the summary sits beside an open side panel,
+                // and a toggle closed it on the click meant to show the tab.
+                setRightPanelOpen(true)
               }}
               title={tab.url}
               className="flex w-full items-start gap-2 rounded-md px-1 py-1 text-left transition-colors hover:bg-accent/50"

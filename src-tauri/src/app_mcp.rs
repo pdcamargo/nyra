@@ -266,6 +266,7 @@ fn tool_schemas() -> Value {
                     "px": { "type": "number", "description": "New size in px, for action:\"resize\". Clamped the way a drag is." },
                     "reset": { "type": "boolean", "description": "For action:\"resize\": put the panel back to its default instead." },
                     "command": { "type": "string", "description": "Command id, for action:\"run\"." },
+                    "args": { "type": "object", "description": "For action:\"run\": the command's arguments, named as action:\"commands\" lists them." },
                     "on": {
                         "type": "boolean",
                         "description": "For action:\"run\": true to open/enable, false to close/disable. Omit to flip. Prefer setting it — a bare run on a toggle closes what you meant to open."
@@ -416,7 +417,7 @@ fn reply(id: Value, result: Value) -> Value {
 
 async fn call_tool(chat_id: &str, name: &str, args: Value) -> Result<String, String> {
     match name {
-        "nyra_ui" => ui_tool(args).await,
+        "nyra_ui" => ui_tool(chat_id, args).await,
         "nyra_design" => design_tool(chat_id, args).await,
         "nyra_flow" => flow_tool(chat_id, args).await,
         "nyra_update" => update_tool().await,
@@ -444,7 +445,7 @@ fn arg_str(args: &Value, key: &str) -> Option<String> {
 // nyra_ui
 // ---------------------------------------------------------------------------
 
-async fn ui_tool(args: Value) -> Result<String, String> {
+async fn ui_tool(chat_id: &str, args: Value) -> Result<String, String> {
     let action = arg_str(&args, "action").ok_or("nyra_ui needs an action.")?;
     match action.as_str() {
         "state" => {
@@ -459,7 +460,7 @@ async fn ui_tool(args: Value) -> Result<String, String> {
         "commands" => {
             let list = ask_renderer("commands", json!({})).await?;
             Ok(format!(
-                "{}\n\nRun one with action:\"run\". Pass `on` for anything with a `state` field, so \"open\" cannot close it.",
+                "{}\n\nRun one with action:\"run\". Pass `on` for anything with a `state` field, so \"open\" cannot close it, and `args` for anything that lists them.",
                 pretty(&list)
             ))
         }
@@ -483,7 +484,12 @@ async fn ui_tool(args: Value) -> Result<String, String> {
                 .ok_or("nyra_ui action:\"run\" needs a command id. Use action:\"commands\" for the list.")?;
             let outcome = ask_renderer(
                 "run",
-                json!({ "command": command, "on": args.get("on").cloned() }),
+                json!({
+                    "command": command,
+                    "on": args.get("on").cloned(),
+                    "args": args.get("args").cloned(),
+                    "sessionId": chat_id,
+                }),
             )
             .await?;
             if outcome.get("ok").and_then(Value::as_bool) == Some(false) {
@@ -494,12 +500,16 @@ async fn ui_tool(args: Value) -> Result<String, String> {
                     .to_string());
             }
             Ok(format!(
-                "Ran {}.{}\n\nTell the user what you changed, in one line.",
+                "Ran {}.{}{}\n\nTell the user what you changed, in one line.",
                 outcome.get("label").and_then(Value::as_str).unwrap_or(&command),
                 match outcome.get("state").and_then(Value::as_bool) {
                     Some(true) => " It is now open.",
                     Some(false) => " It is now closed.",
                     None => "",
+                },
+                match outcome.get("result") {
+                    Some(result) if !result.is_null() => format!("\n\n{}", pretty(result)),
+                    _ => String::new(),
                 }
             ))
         }

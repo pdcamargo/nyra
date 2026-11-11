@@ -6,7 +6,7 @@ import {
   mergeShortcutOverrides,
   useShortcutsStore
 } from '@renderer/store/shortcuts'
-import { COMMANDS, COMMANDS_BY_ID } from '@renderer/commands/registry'
+import { COMMANDS, allCommands } from '@renderer/commands/registry'
 import { normalizeChord } from '@renderer/lib/keys'
 
 const base = (): ReturnType<typeof useShortcutsStore.getState> => useShortcutsStore.getState()
@@ -61,9 +61,13 @@ describe('mergeShortcutOverrides', () => {
     expect(chordFor('session.new', merged.overrides)).toBeNull()
   })
 
-  it('drops an override for a command that no longer exists', () => {
-    const merged = mergeShortcutOverrides({ overrides: { 'gone.forever': 'mod+g' } }, base(), 'mac')
-    expect('gone.forever' in merged.overrides).toBe(false)
+  it('keeps an override for a command that registers after load', () => {
+    // Hydration runs before anything registers at runtime; dropping these
+    // would forget a user's binding for such a command on every reload.
+    const merged = mergeShortcutOverrides({ overrides: { 'ext.later.run': 'mod+g' } }, base(), 'mac')
+    expect(merged.overrides['ext.later.run']).toBe('mod+g')
+    // Inert until something by that id exists.
+    expect(bindingMap(merged.overrides).has('mod+g')).toBe(false)
   })
 
   it('drops a chord that no longer parses', () => {
@@ -123,7 +127,7 @@ describe('bindingMap and conflictFor', () => {
 describe('the registry itself', () => {
   it('has unique ids', () => {
     expect(new Set(COMMANDS.map((c) => c.id)).size).toBe(COMMANDS.length)
-    expect(COMMANDS_BY_ID.size).toBe(COMMANDS.length)
+    expect(allCommands().length).toBe(COMMANDS.length)
   })
 
   it('ships every default chord already normalized', () => {

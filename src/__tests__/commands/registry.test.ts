@@ -1,11 +1,16 @@
 import { describe, expect, it, beforeEach } from 'vitest'
 import {
   COMMANDS,
-  COMMANDS_BY_ID,
+  getCommand,
   agentCommands,
+  allCommands,
+  hasRequiredArgs,
+  registerCommand,
   runCommand,
-  type CommandId
+  type Command,
+  type CommandContext
 } from '@renderer/commands/registry'
+import { resolveCommandForEvent } from '@renderer/hooks/useKeyboardShortcuts'
 import { useUiStore } from '@renderer/store/ui'
 import { useWorkflowStore } from '@renderer/store/workflow'
 import { useSettingsStore } from '@renderer/store/settings'
@@ -25,21 +30,21 @@ describe('command registry', () => {
       ['chat.planMode', 'is in the spawn fingerprint, so it respawns the child'],
       ['composer.dictate', 'switches on the microphone']
     ])('%s is closed to agents because it %s', (id) => {
-      const command = COMMANDS_BY_ID.get(id as CommandId)
+      const command = getCommand(id)
       expect(command, `${id} has been renamed or removed`).toBeDefined()
       expect(command!.agent).toBe(false)
       expect(command!.agentReason).toBeTruthy()
     })
 
-    it('refuses a denied command and says why', () => {
-      const outcome = runCommand('session.abort', { agent: true })
+    it('refuses a denied command and says why', async () => {
+      const outcome = await runCommand('session.abort', { agent: true })
       expect(outcome.ok).toBe(false)
       expect(outcome.ok === false && outcome.error).toMatch(/stopping itself/i)
     })
 
-    it('still runs it for a person at the keyboard', () => {
+    it('still runs it for a person at the keyboard', async () => {
       // No `agent` flag — the denials are about callers who are not one.
-      expect(runCommand('chat.planMode').ok).toBe(true)
+      expect((await runCommand('chat.planMode')).ok).toBe(true)
     })
 
     it('keeps every denied command out of the catalog', () => {
@@ -53,28 +58,28 @@ describe('command registry', () => {
   describe('what is runnable', () => {
     it('lists nothing an agent cannot actually run', () => {
       for (const info of agentCommands()) {
-        const command = COMMANDS_BY_ID.get(info.id)!
+        const command = getCommand(info.id)!
         expect(command.readOnly, `${info.id} is readOnly`).toBeUndefined()
         expect(typeof command.run, `${info.id} has no run`).toBe('function')
       }
     })
 
-    it('refuses the reference-only composer entries rather than pretending', () => {
-      const outcome = runCommand('composer.bold', { agent: true })
+    it('refuses the reference-only composer entries rather than pretending', async () => {
+      const outcome = await runCommand('composer.bold', { agent: true })
       expect(outcome.ok).toBe(false)
       expect(outcome.ok === false && outcome.error).toMatch(/reference only/i)
     })
 
-    it('suggests near misses for an unknown id', () => {
-      const outcome = runCommand('theme', { agent: true })
+    it('suggests near misses for an unknown id', async () => {
+      const outcome = await runCommand('theme', { agent: true })
       expect(outcome.ok).toBe(false)
       expect(outcome.ok === false && outcome.error).toMatch(/app\.theme\.light/)
     })
 
-    it('finds the command whose label — not id — carries the word', () => {
+    it('finds the command whose label — not id — carries the word', async () => {
       // The realistic wrong guess. `panel.bottom` is called "Toggle terminal",
       // so an id search alone answers "unknown" and stops there.
-      const outcome = runCommand('panel.terminal', { agent: true })
+      const outcome = await runCommand('panel.terminal', { agent: true })
       expect(outcome.ok).toBe(false)
       expect(outcome.ok === false && outcome.error).toMatch(/panel\.bottom/)
     })
@@ -100,9 +105,9 @@ describe('command registry', () => {
     it.each(togglers.map((c) => [c.id]))('%s is idempotent', (id) => {
       for (const on of [true, false]) {
         runCommand(id, { on, agent: true })
-        const first = COMMANDS_BY_ID.get(id as CommandId)!.isOn!()
+        const first = getCommand(id)!.isOn!()
         runCommand(id, { on, agent: true })
-        expect(COMMANDS_BY_ID.get(id as CommandId)!.isOn!()).toBe(first)
+        expect(getCommand(id)!.isOn!()).toBe(first)
       }
     })
 
@@ -114,8 +119,8 @@ describe('command registry', () => {
       expect(useUiStore.getState().bottomPanelOpen).toBe(false)
     })
 
-    it('reports the resulting state so the caller can narrate it', () => {
-      const outcome = runCommand('panel.summary', { on: true, agent: true })
+    it('reports the resulting state so the caller can narrate it', async () => {
+      const outcome = await runCommand('panel.summary', { on: true, agent: true })
       expect(outcome).toMatchObject({ ok: true, id: 'panel.summary', state: true })
     })
   })
@@ -125,10 +130,10 @@ describe('command registry', () => {
       useWorkflowStore.setState({ isCanvasOpen: false, currentWorkflow: null })
     })
 
-    it('refuses a flow command with the Flows view shut, instead of no-opping', () => {
+    it('refuses a flow command with the Flows view shut, instead of no-opping', async () => {
       // These forward a window event nothing hears unless WorkflowCanvas is
       // mounted, so without this they return success and do nothing.
-      const outcome = runCommand('flow.run', { agent: true })
+      const outcome = await runCommand('flow.run', { agent: true })
       expect(outcome.ok).toBe(false)
       expect(outcome.ok === false && outcome.error).toMatch(/panel\.canvas/)
     })
@@ -139,12 +144,12 @@ describe('command registry', () => {
       expect(info!.available).toBe(false)
     })
 
-    it('allows them once the canvas holds a flow', () => {
+    it('allows them once the canvas holds a flow', async () => {
       useWorkflowStore.setState({
         isCanvasOpen: true,
         currentWorkflow: { id: 'wf-1', name: 'x', nodes: [], edges: [], createdAt: 0, updatedAt: 0 }
       })
-      expect(runCommand('flow.run', { agent: true }).ok).toBe(true)
+      expect((await runCommand('flow.run', { agent: true })).ok).toBe(true)
     })
   })
 
@@ -153,8 +158,8 @@ describe('command registry', () => {
       ['app.theme.light', 'light'],
       ['app.theme.dark', 'dark'],
       ['app.theme.system', 'system']
-    ])('%s sets the preference', (id, expected) => {
-      expect(runCommand(id, { agent: true }).ok).toBe(true)
+    ])('%s sets the preference', async (id, expected) => {
+      expect((await runCommand(id, { agent: true })).ok).toBe(true)
       expect(useSettingsStore.getState().theme).toBe(expected)
     })
   })
@@ -184,5 +189,105 @@ describe('chords', () => {
     }
     const clashes = [...taken.entries()].filter(([, ids]) => ids.length > 1)
     expect(clashes).toEqual([])
+  })
+})
+
+/**
+ * The part that makes it an API: commands registered after load, arguments,
+ * results, and refusals that depend on who is asking.
+ */
+describe('registered at runtime', () => {
+  const calls: CommandContext[] = []
+  const sample = (over: Partial<Command> = {}): Command => ({
+    id: 'ext.test.open',
+    label: 'Open the thing',
+    group: 'Test',
+    defaultChord: null,
+    args: {
+      path: { type: 'string', description: 'What to open.' },
+      line: { type: 'number', description: 'Where.', optional: true },
+      mode: { type: 'string', description: 'How.', optional: true, values: ['peek', 'pin'] }
+    },
+    run: (ctx) => {
+      calls.push(ctx)
+      return { opened: ctx.args.path }
+    },
+    ...over
+  })
+
+  let dispose: (() => void) | null = null
+  beforeEach(() => {
+    calls.length = 0
+    dispose?.()
+    dispose = null
+  })
+
+  it('is listed, runnable, and gone again once disposed', async () => {
+    dispose = registerCommand(sample())
+    expect(agentCommands().find((c) => c.id === 'ext.test.open')?.args?.path.type).toBe('string')
+    const outcome = await runCommand('ext.test.open', { agent: true, args: { path: '/a' }, chatId: 'c1' })
+    expect(outcome).toMatchObject({ ok: true, result: { opened: '/a' } })
+    expect(calls[0]).toEqual({ args: { path: '/a' }, caller: 'agent', chatId: 'c1' })
+    dispose()
+    dispose = null
+    expect(allCommands().some((c) => c.id === 'ext.test.open')).toBe(false)
+  })
+
+  it('refuses an id that is already taken, built in or not', () => {
+    expect(() => registerCommand(sample({ id: 'panel.bottom' }))).toThrow(/already registered/)
+    dispose = registerCommand(sample())
+    expect(() => registerCommand(sample())).toThrow(/already registered/)
+  })
+
+  it.each([
+    [{}, /needs 'path'/],
+    [{ path: 3 }, /should be a string/],
+    [{ path: '/a', line: 'ten' }, /should be a number/],
+    [{ path: '/a', mode: 'stare' }, /one of: peek, pin/],
+    // A misspelt optional would otherwise act on the default target in silence.
+    [{ path: '/a', lnie: 4 }, /no argument 'lnie'.*path, line, mode/]
+  ])('refuses %j without running it', async (args, error) => {
+    dispose = registerCommand(sample())
+    const outcome = await runCommand('ext.test.open', { args })
+    expect(outcome.ok).toBe(false)
+    expect(outcome.ok === false && outcome.error).toMatch(error)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('refuses arguments to a command that takes none', async () => {
+    const outcome = await runCommand('panel.bottom', { args: { on: true } })
+    expect(outcome.ok === false && outcome.error).toMatch(/takes no arguments/)
+  })
+
+  it('lets a guard refuse on the caller, not the command', async () => {
+    dispose = registerCommand(
+      sample({ guard: (ctx) => (ctx.caller === 'agent' && ctx.chatId === 'self' ? 'Not on your own chat.' : null) })
+    )
+    const own = await runCommand('ext.test.open', { agent: true, chatId: 'self', args: { path: '/a' } })
+    expect(own.ok === false && own.error).toBe('Not on your own chat.')
+    const other = await runCommand('ext.test.open', { agent: true, chatId: 'other', args: { path: '/a' } })
+    expect(other.ok).toBe(true)
+  })
+
+  it('reports a throw as a failure instead of rejecting', async () => {
+    dispose = registerCommand(
+      sample({
+        run: async () => {
+          throw new Error('disk on fire')
+        }
+      })
+    )
+    expect(await runCommand('ext.test.open', { args: { path: '/a' } })).toEqual({
+      ok: false,
+      id: 'ext.test.open',
+      error: 'disk on fire'
+    })
+  })
+
+  it('keeps a command with a required argument off the keyboard', () => {
+    dispose = registerCommand(sample({ defaultChord: 'mod+shift+9' }))
+    expect(hasRequiredArgs(getCommand('ext.test.open')!)).toBe(true)
+    const event = { key: '9', code: 'Digit9', metaKey: true, ctrlKey: false, altKey: false, shiftKey: true }
+    expect(resolveCommandForEvent(event, {}, 'mac')).toBeNull()
   })
 })

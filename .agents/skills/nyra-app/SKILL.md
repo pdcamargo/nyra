@@ -30,10 +30,13 @@ different questions.
 
 ## Driving it
 
-`nyra_ui action: "commands"` is the live list — roughly forty, the same ones in
-the command palette. Do not memorise ids from here; ask, because a user can
+`nyra_ui action: "commands"` is the live list, the same commands the palette
+and the keyboard run. Do not memorise ids from here; ask, because a user can
 rebind and a release can add. Pass `on: true` / `on: false` for anything the
-list shows with a `state` field.
+list shows with a `state` field. A command that lists `args` takes them as
+`args: { … }` on `action: "run"` — a path to open, a URL to load, a settings
+pane — and an argument it does not list is refused rather than ignored. What a
+command returns, such as the id of a chat it forked, comes back in the result.
 
 Two things the list will not offer you, and it is worth knowing why rather than
 retrying:

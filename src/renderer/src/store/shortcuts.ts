@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { COMMANDS, COMMANDS_BY_ID, type CommandId } from '../commands/registry'
+import { allCommands, getCommand } from '../commands/registry'
 import { normalizeChord, type Chord, type Platform } from '../lib/keys'
 
 /**
@@ -21,9 +21,9 @@ export type ShortcutsStore = {
   overrides: Overrides
   /** True while the capture field has the keyboard; the dispatcher stands down. */
   recording: boolean
-  setBinding: (id: CommandId, chord: Chord) => void
-  clearBinding: (id: CommandId) => void
-  resetBinding: (id: CommandId) => void
+  setBinding: (id: string, chord: Chord) => void
+  clearBinding: (id: string) => void
+  resetBinding: (id: string) => void
   resetAll: () => void
   setRecording: (recording: boolean) => void
 }
@@ -32,8 +32,14 @@ export type ShortcutsStore = {
  * Fold a persisted blob into the current defaults.
  *
  * Exported so the two things it has to get right stay tested: an override for a
- * command that no longer exists is dropped rather than shadowing a live one, and
- * a chord that no longer parses is dropped rather than matching nothing forever.
+ * command that is not registered *yet* is kept, and a chord that no longer
+ * parses is dropped rather than matching nothing forever.
+ *
+ * Kept, not dropped, because this runs at hydration, before anything that
+ * registers at runtime has had the chance to — dropping would forget every
+ * binding a user gave such a command on each reload. A kept one for a command
+ * that never comes back is inert: `bindingMap` and `conflictFor` only walk
+ * what is registered.
  */
 export function mergeShortcutOverrides(
   persisted: unknown,
@@ -44,7 +50,6 @@ export function mergeShortcutOverrides(
   const overrides: Overrides = {}
   if (raw && typeof raw === 'object') {
     for (const [id, chord] of Object.entries(raw as Record<string, unknown>)) {
-      if (!COMMANDS_BY_ID.has(id as CommandId)) continue
       if (chord === null) {
         overrides[id] = null
         continue
@@ -85,15 +90,15 @@ export const useShortcutsStore = create<ShortcutsStore>()(
 )
 
 /** The chord in force for a command: the override if there is one, else the default. */
-export function chordFor(id: CommandId, overrides: Overrides): Chord | null {
+export function chordFor(id: string, overrides: Overrides): Chord | null {
   if (id in overrides) return overrides[id]
-  return COMMANDS_BY_ID.get(id)?.defaultChord ?? null
+  return getCommand(id)?.defaultChord ?? null
 }
 
 /** Convenience for components, which mostly want the live value. */
 /** `undefined` for an action with no registered command — callers that may or
  *  may not have one still have to call this unconditionally. */
-export function useChordFor(id: CommandId | undefined): Chord | null {
+export function useChordFor(id: string | undefined): Chord | null {
   return useShortcutsStore((s) => (id ? chordFor(id, s.overrides) : null))
 }
 
@@ -103,9 +108,9 @@ export function useChordFor(id: CommandId | undefined): Chord | null {
  * One to one by construction: the capture UI clears the previous owner before it
  * assigns, so there is never a silent shadow or a last-one-wins race.
  */
-export function bindingMap(overrides: Overrides): Map<Chord, CommandId> {
-  const map = new Map<Chord, CommandId>()
-  for (const command of COMMANDS) {
+export function bindingMap(overrides: Overrides): Map<Chord, string> {
+  const map = new Map<Chord, string>()
+  for (const command of allCommands()) {
     if (command.readOnly) continue
     const chord = chordFor(command.id, overrides)
     if (chord && !map.has(chord)) map.set(chord, command.id)
@@ -116,12 +121,12 @@ export function bindingMap(overrides: Overrides): Map<Chord, CommandId> {
 /** Who already holds this chord, if anyone other than `self`. */
 export function conflictFor(
   chord: Chord,
-  self: CommandId,
+  self: string,
   overrides: Overrides
-): CommandId | null {
+): string | null {
   const normalized = normalizeChord(chord)
   if (!normalized) return null
-  for (const command of COMMANDS) {
+  for (const command of allCommands()) {
     if (command.id === self) continue
     if (chordFor(command.id, overrides) === normalized) return command.id
   }

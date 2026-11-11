@@ -1,4 +1,5 @@
 import type React from 'react'
+import { create } from 'zustand'
 import {
   Archive,
   Bot,
@@ -61,7 +62,7 @@ import type { Chord } from '../lib/keys'
 import { sortPrs, type PullRequest } from '../lib/pullRequests'
 import { canForkIntoWorktree, forkChat } from '../lib/fork'
 import type { NewTabKind } from '../components/panelTabs/tabs'
-import { useUiStore, type MainView } from '../store/ui'
+import { SETTINGS_TABS, useUiStore, type MainView } from '../store/ui'
 import { useSettingsStore } from '../store/settings'
 import { useWorkflowStore } from '../store/workflow'
 import {
@@ -173,13 +174,51 @@ export type CommandId =
   | 'composer.send'
   | 'composer.newline'
 
-export type CommandGroup = 'General' | 'Session' | 'Panels' | 'View' | 'Composer'
+/** The built-in groups, in the order Settings lists them. Anything registered
+ *  later may name its own, which sorts after these. */
+export const BUILTIN_GROUPS = ['General', 'Session', 'Panels', 'View', 'Composer'] as const
+export type CommandGroup = (typeof BUILTIN_GROUPS)[number] | (string & {})
 
 /** The rail positions a switch command can name. */
 type WorkspaceSlot = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 
+/**
+ * One argument a command takes.
+ *
+ * A deliberately small vocabulary rather than JSON Schema: it has to read well
+ * in `nyra_ui commands` for Claude and Codex alike, validate in a few lines,
+ * and one day drive a palette prompt. Three scalar types and an enum cover
+ * every target the inventory found — an id, a path, a line, a toggle.
+ */
+export type ArgSpec = {
+  type: 'string' | 'number' | 'boolean'
+  description: string
+  /** Absent means required. */
+  optional?: true
+  /** Restricts a string to these. */
+  values?: readonly string[]
+}
+
+export type CommandArgs = Record<string, unknown>
+
+/**
+ * Who is running a command, and on whose behalf.
+ *
+ * `chatId` is the *calling* chat for an agent — the one whose turn asked —
+ * not the chat on screen. Those differ whenever Claude or Codex works in a chat
+ * the user is not looking at, and a guard about "your own chat" is only right
+ * against the caller.
+ */
+export type CommandContext = {
+  args: CommandArgs
+  caller: 'user' | 'agent'
+  chatId: string | null
+}
+
 export type Command = {
-  id: CommandId
+  /** Built-ins use the `CommandId` union; anything registered later is
+   *  namespaced so it cannot collide with one (`ext.<name>.<action>`). */
+  id: string
   label: string
   group: CommandGroup
   defaultChord: Chord | null
@@ -234,8 +273,24 @@ export type Command = {
   agent?: false
   /** Why it is off-limits. Shown to whoever asked, instead of a bare refusal. */
   agentReason?: string
-  run?: () => void
+  /**
+   * A refusal that depends on the call rather than the command — "not on the
+   * chat that is asking", "not while it is running". Returns why, or null to
+   * let it through. Runs for every caller after the arguments validate.
+   */
+  guard?: (ctx: CommandContext) => string | null
+  /**
+   * What it takes. A command with a required argument cannot be reached from a
+   * key or the palette, which have nothing to fill it with; optional ones fall
+   * back to the active chat, file or project the way the key always did.
+   */
+  args?: Record<string, ArgSpec>
+  /** What it returns, if anything, goes back to whoever ran it. */
+  run?: (ctx: CommandContext) => unknown
 }
+
+/** A built-in: the same shape, with the id checked against the union. */
+type BuiltinCommand = Command & { id: CommandId }
 
 const ui = (): ReturnType<typeof useUiStore.getState> => useUiStore.getState()
 
@@ -245,13 +300,31 @@ const ui = (): ReturnType<typeof useUiStore.getState> => useUiStore.getState()
  * Deliberately `setRightPanelOpen` rather than the toggle: this is always "show
  * me this", and a toggle would close the panel half the time.
  */
-async function openPanelTab(kind: NewTabKind): Promise<void> {
+async function openPanelTab(kind: NewTabKind, target?: string): Promise<void> {
   const sessionId = useSessionsStore.getState().activeSessionId
   if (!sessionId) return
   ui().setRightPanelOpen(true)
-  if (kind === 'file') usePanelTabsStore.getState().openFileTab(sessionId)
-  else await startBrowserTab(sessionId)
+  if (kind === 'file') usePanelTabsStore.getState().openFileTab(sessionId, target)
+  else await startBrowserTab(sessionId, target)
 }
+
+/** An optional string argument, or undefined when it was left out. */
+function str(ctx: CommandContext, name: string): string | undefined {
+  const value = ctx.args[name]
+  return typeof value === 'string' && value ? value : undefined
+}
+
+/** The chat a command acts on: the one it names, else the one on screen. */
+function targetChat(ctx: CommandContext): string | null {
+  return str(ctx, 'chat') ?? useSessionsStore.getState().activeSessionId
+}
+
+/** The `chat` argument, described once so every command says it the same way. */
+const CHAT_ARG = {
+  type: 'string',
+  description: 'Chat id. Defaults to the chat on screen.',
+  optional: true
+} as const satisfies ArgSpec
 
 /** A `flow.*` command only lands if the canvas is mounted and holding a flow. */
 function flowIsOpen(): boolean {
@@ -286,7 +359,7 @@ function cycleSession(step: 1 | -1): void {
   setActiveSession(sessions[(at + step + sessions.length) % sessions.length].id)
 }
 
-export const COMMANDS: Command[] = [
+export const COMMANDS: BuiltinCommand[] = [
   // ---- General -----------------------------------------------------------
   {
     id: 'palette.open',
@@ -329,7 +402,8 @@ export const COMMANDS: Command[] = [
     defaultChord: 'mod+,',
     icon: Settings,
     palette: true,
-    run: () => ui().openSettings()
+    args: { tab: { type: 'string', description: 'Which pane to open on.', optional: true, values: SETTINGS_TABS } },
+    run: (ctx) => ui().openSettings(str(ctx, 'tab') as (typeof SETTINGS_TABS)[number] | undefined)
   },
   {
     id: 'app.permissions',
@@ -393,7 +467,7 @@ export const COMMANDS: Command[] = [
     run: () => cycleWorkspace(-1)
   },
   ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map(
-    (n): Command => ({
+    (n): BuiltinCommand => ({
       id: `workspace.switch.${n}`,
       label: `Switch to workspace ${n}`,
       group: 'General',
@@ -510,9 +584,10 @@ export const COMMANDS: Command[] = [
     icon: MessagesSquare,
     palette: true,
     available: () => hasSession() && activeCaps().sideQuestions,
-    run: () => {
+    args: { question: { type: 'string', description: 'Ask this straight away.', optional: true } },
+    run: (ctx) => {
       const sid = useSessionsStore.getState().activeSessionId
-      if (sid) openSideQuestion(sid)
+      if (sid) openSideQuestion(sid, { question: str(ctx, 'question') })
     }
   },
   {
@@ -549,9 +624,11 @@ export const COMMANDS: Command[] = [
     icon: GitFork,
     palette: true,
     available: () => (activeSession(useSessionsStore.getState())?.messages.length ?? 0) > 0,
-    run: () => {
-      const id = useSessionsStore.getState().activeSessionId
-      if (id) forkChat(id, { kind: 'latest' }, 'local')
+    args: { chat: CHAT_ARG },
+    run: (ctx) => {
+      const id = targetChat(ctx)
+      const forked = id ? forkChat(id, { kind: 'latest' }, 'local') : null
+      return forked ? { chat: forked } : undefined
     }
   },
   {
@@ -567,9 +644,11 @@ export const COMMANDS: Command[] = [
       const session = activeSession(useSessionsStore.getState())
       return (session?.messages.length ?? 0) > 0 && canForkIntoWorktree(session ?? undefined)
     },
-    run: () => {
-      const id = useSessionsStore.getState().activeSessionId
-      if (id) forkChat(id, { kind: 'latest' }, 'worktree')
+    args: { chat: CHAT_ARG },
+    run: (ctx) => {
+      const id = targetChat(ctx)
+      const forked = id ? forkChat(id, { kind: 'latest' }, 'worktree') : null
+      return forked ? { chat: forked } : undefined
     }
   },
   {
@@ -685,7 +764,8 @@ export const COMMANDS: Command[] = [
     defaultChord: 'mod+t',
     icon: Globe,
     palette: true,
-    run: () => void openPanelTab('browser')
+    args: { url: { type: 'string', description: 'Page to load. Defaults to a blank tab.', optional: true } },
+    run: (ctx) => openPanelTab('browser', str(ctx, 'url'))
   },
   {
     // Unbound by default. Worth registering anyway — it is reached often enough
@@ -721,7 +801,8 @@ export const COMMANDS: Command[] = [
     defaultChord: 'mod+shift+o',
     icon: FileText,
     palette: true,
-    run: () => void openPanelTab('file')
+    args: { path: { type: 'string', description: 'Absolute path to show. Defaults to an empty tab.', optional: true } },
+    run: (ctx) => openPanelTab('file', str(ctx, 'path'))
   },
   {
     id: 'panel.right.changes',
@@ -731,7 +812,8 @@ export const COMMANDS: Command[] = [
     defaultChord: 'mod+shift+d',
     icon: FileDiff,
     palette: true,
-    run: () => openChangesInPanel()
+    args: { path: { type: 'string', description: 'File to scroll to and expand, relative to the repo root.', optional: true } },
+    run: (ctx) => openChangesInPanel({ focusPath: str(ctx, 'path') })
   },
   {
     // Unbound by default. There is a row for every agent in the summary and a
@@ -746,7 +828,8 @@ export const COMMANDS: Command[] = [
     defaultChord: null,
     icon: Bot,
     palette: true,
-    run: () => openSubagentsInPanel(null)
+    args: { subagent: { type: 'string', description: 'Open this subagent’s stream instead of the list.', optional: true } },
+    run: (ctx) => openSubagentsInPanel(str(ctx, 'subagent') ?? null)
   },
   {
     // Unbound by default — there is a button for it, and a refresh key that only
@@ -1128,7 +1211,52 @@ function zoomBy(direction: 1 | -1): void {
   })
 }
 
-export const COMMANDS_BY_ID = new Map(COMMANDS.map((c) => [c.id, c]))
+// ---------------------------------------------------------------------------
+// The live registry
+// ---------------------------------------------------------------------------
+//
+// `COMMANDS` is what ships. What is *registered* is that plus anything added at
+// runtime — a surface that owns its commands while it is mounted, and later
+// extensions. Everything that lists or dispatches reads from here, so a command
+// registered after load reaches the palette, the keyboard, Settings and
+// `nyra_ui` without any of them knowing it was not built in.
+
+type Registry = { commands: ReadonlyMap<string, Command>; list: readonly Command[] }
+
+function indexed(list: readonly Command[]): Registry {
+  return { commands: new Map(list.map((c) => [c.id, c])), list }
+}
+
+const useRegistry = create<Registry>(() => indexed(COMMANDS))
+
+export function getCommand(id: string): Command | undefined {
+  return useRegistry.getState().commands.get(id)
+}
+
+export function allCommands(): readonly Command[] {
+  return useRegistry.getState().list
+}
+
+/** The registered list, for components that have to redraw when it changes. */
+export function useCommands(): readonly Command[] {
+  return useRegistry((s) => s.list)
+}
+
+/**
+ * Add a command. Returns the function that takes it away again.
+ *
+ * An id that is already taken is refused outright rather than replaced: a
+ * second registration silently winning is how a built-in would end up shadowed
+ * by something that only meant to add to it.
+ */
+export function registerCommand(command: Command): () => void {
+  if (getCommand(command.id)) throw new Error(`A command '${command.id}' is already registered.`)
+  useRegistry.setState((s) => indexed([...s.list, command]))
+  return () => {
+    if (getCommand(command.id) !== command) return
+    useRegistry.setState((s) => indexed(s.list.filter((c) => c !== command)))
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Running one by name
@@ -1140,21 +1268,27 @@ export const COMMANDS_BY_ID = new Map(COMMANDS.map((c) => [c.id, c]))
 // the rules about what is runnable.
 
 export type CommandOutcome =
-  | { ok: true; id: CommandId; label: string; state?: boolean }
+  | { ok: true; id: string; label: string; state?: boolean; result?: unknown }
   | { ok: false; id: string; error: string }
 
 /** Commands something other than a person may run, with their current state. */
 export type CommandInfo = {
-  id: CommandId
+  id: string
   label: string
   group: CommandGroup
   /** Present only on the ones that can be set rather than flipped. */
   state?: boolean
   available: boolean
+  args?: Record<string, ArgSpec>
 }
 
 function isRunnable(c: Command): boolean {
   return !c.readOnly && typeof c.run === 'function'
+}
+
+/** Something a key or the palette cannot run: there is nobody to ask for the value. */
+export function hasRequiredArgs(c: Command): boolean {
+  return Object.values(c.args ?? {}).some((a) => !a.optional)
 }
 
 /**
@@ -1164,13 +1298,16 @@ function isRunnable(c: Command): boolean {
  * the fix is usually one other command away.
  */
 export function agentCommands(): CommandInfo[] {
-  return COMMANDS.filter((c) => isRunnable(c) && c.agent !== false).map((c) => ({
-    id: c.id,
-    label: c.label,
-    group: c.group,
-    ...(c.isOn ? { state: c.isOn() } : {}),
-    available: c.available?.() ?? true
-  }))
+  return allCommands()
+    .filter((c) => isRunnable(c) && c.agent !== false)
+    .map((c) => ({
+      id: c.id,
+      label: c.label,
+      group: c.group,
+      ...(c.isOn ? { state: c.isOn() } : {}),
+      available: c.available?.() ?? true,
+      ...(c.args ? { args: c.args } : {})
+    }))
 }
 
 /**
@@ -1183,7 +1320,8 @@ export function agentCommands(): CommandInfo[] {
 function suggest(id: string): string {
   const words = id.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
   if (!words.length) return ''
-  const scored = COMMANDS.filter(isRunnable)
+  const scored = allCommands()
+    .filter(isRunnable)
     .map((c) => {
       const haystack = `${c.id} ${c.label}`.toLowerCase()
       return { id: c.id, score: words.filter((w) => haystack.includes(w)).length }
@@ -1195,6 +1333,39 @@ function suggest(id: string): string {
 }
 
 /**
+ * Why these arguments do not fit, or null when they do.
+ *
+ * Strict about names on purpose. A misspelt optional argument would otherwise
+ * be dropped without a word and the command would quietly act on the active
+ * chat instead of the one asked for — the worst kind of success.
+ */
+export function argError(command: Command, args: CommandArgs): string | null {
+  const spec = command.args ?? {}
+  const names = Object.keys(spec)
+  for (const key of Object.keys(args)) {
+    if (!(key in spec)) {
+      return names.length
+        ? `'${command.id}' has no argument '${key}'. It takes: ${names.join(', ')}.`
+        : `'${command.id}' takes no arguments.`
+    }
+  }
+  for (const [name, a] of Object.entries(spec)) {
+    const value = args[name]
+    if (value === undefined || value === null) {
+      if (!a.optional) return `'${command.id}' needs '${name}': ${a.description}`
+      continue
+    }
+    if (typeof value !== a.type || (a.type === 'number' && !Number.isFinite(value))) {
+      return `'${name}' for '${command.id}' should be a ${a.type}.`
+    }
+    if (a.values && !a.values.includes(value as string)) {
+      return `'${name}' for '${command.id}' should be one of: ${a.values.join(', ')}.`
+    }
+  }
+  return null
+}
+
+/**
  * Run a command by id.
  *
  * `on` is an intent rather than a flip: pass it and a command that knows how to
@@ -1203,13 +1374,17 @@ function suggest(id: string): string {
  *
  * `agent` gates the denylist. The keyboard and the palette pass `false` — a
  * person pressing the key is always allowed, and the whole point of the denials
- * is that they apply to callers that are not one.
+ * is that they apply to callers that are not one. `chatId` is the chat an agent
+ * is calling from, for guards that are about the caller.
+ *
+ * Everything up to `run` happens synchronously, so a caller that does not wait
+ * still sees the panel open on the next line; the promise is for the result.
  */
-export function runCommand(
+export async function runCommand(
   id: string,
-  opts: { on?: boolean; agent?: boolean } = {}
-): CommandOutcome {
-  const command = COMMANDS_BY_ID.get(id as CommandId)
+  opts: { on?: boolean; agent?: boolean; args?: CommandArgs; chatId?: string | null } = {}
+): Promise<CommandOutcome> {
+  const command = getCommand(id)
   if (!command) {
     return { ok: false, id, error: `Unknown command '${id}'.${suggest(id)}` }
   }
@@ -1232,15 +1407,32 @@ export function runCommand(
         : `'${id}' is not available right now.`
     }
   }
+  const args = opts.args ?? {}
+  const invalid = argError(command, args)
+  if (invalid) return { ok: false, id, error: invalid }
 
-  if (opts.on !== undefined && command.setState) command.setState(opts.on)
-  else command.run!()
+  const ctx: CommandContext = {
+    args,
+    caller: opts.agent ? 'agent' : 'user',
+    chatId: opts.chatId ?? null
+  }
+  const refused = command.guard?.(ctx)
+  if (refused) return { ok: false, id, error: refused }
+
+  let result: unknown
+  try {
+    if (opts.on !== undefined && command.setState) command.setState(opts.on)
+    else result = await command.run!(ctx)
+  } catch (err) {
+    return { ok: false, id, error: err instanceof Error ? err.message : String(err) }
+  }
 
   return {
     ok: true,
     id: command.id,
     label: command.label,
-    ...(command.isOn ? { state: command.isOn() } : {})
+    ...(command.isOn ? { state: command.isOn() } : {}),
+    ...(result !== undefined ? { result } : {})
   }
 }
 

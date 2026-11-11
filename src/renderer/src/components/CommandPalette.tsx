@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Frame, GitBranch, History, MessageSquare, SwatchBook } from 'lucide-react'
+import { Frame, GitBranch, History, MessageSquare, Puzzle, SwatchBook } from 'lucide-react'
 import {
   Command,
   CommandDialog,
@@ -14,7 +14,7 @@ import {
 import { useUiStore } from '../store/ui'
 import { useSessionsStore } from '../store/sessions'
 import { collectPromptHistory, searchSessions } from '../lib/search'
-import { COMMANDS, runCommand } from '../commands/registry'
+import { hasRequiredArgs, runCommand, useCommands } from '../commands/registry'
 import { fuzzyFilter } from '../lib/fuzzy'
 import { CommandKbd } from './ui/kbd'
 import { openDesignInPanel, openSystemInPanel } from '../lib/openFile'
@@ -66,10 +66,11 @@ export default function CommandPalette(): React.JSX.Element {
   // file", and typing the id you half-remember should work too. The old filter
   // was `label.includes(query)` with no ranking at all, so registry order
   // decided which of several matches you saw first.
+  const commands = useCommands()
   const actions = useMemo(() => {
-    const all = COMMANDS.filter((c) => c.palette)
+    const all = commands.filter((c) => c.palette && !hasRequiredArgs(c))
     return fuzzyFilter(all, query, (c) => `${c.label} ${c.id}`).map((r) => r.item)
-  }, [query])
+  }, [commands, query])
 
   // Every design Nyra knows, in any project, read when the palette opens:
   // "billing" should reach the Billing design without knowing where it lives.
@@ -130,7 +131,9 @@ export default function CommandPalette(): React.JSX.Element {
           <CommandGroup heading="Actions">
             {actions
               .map((action) => {
-                const Icon = action.icon!
+                // Built-ins all carry one (a test holds them to it); a command
+                // registered at runtime may not.
+                const Icon = action.icon ?? Puzzle
                 return (
                   <CommandItem key={action.id} value={action.id} onSelect={run(() => void runCommand(action.id))}>
                     <Icon className="size-4" />

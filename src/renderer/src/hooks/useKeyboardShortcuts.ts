@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { COMMANDS, runCommand, type Command } from '../commands/registry'
+import { allCommands, hasRequiredArgs, runCommand, type Command } from '../commands/registry'
 import { chordFor, useShortcutsStore } from '../store/shortcuts'
 import { currentPlatform, eventToChord, isEditableTarget, type Chord, type Platform } from '../lib/keys'
 
@@ -29,8 +29,8 @@ export function resolveCommandForEvent(
   if (!pressed) return null
 
   const editable = isEditableTarget(e.target ?? null)
-  for (const command of COMMANDS) {
-    if (command.readOnly || !command.run) continue
+  for (const command of allCommands()) {
+    if (command.readOnly || !command.run || hasRequiredArgs(command)) continue
     const chord = chordFor(command.id, overrides)
     if (!chord || chord !== pressed) continue
     if (editable && !firesInInput(command, chord)) return null
@@ -53,7 +53,7 @@ export function useKeyboardShortcuts(): void {
       // Through the dispatcher rather than `command.run()`, so the availability
       // rule lives in one place. No `agent` flag: a person pressing the key is
       // never who the denylist is about.
-      runCommand(command.id)
+      void runCommand(command.id)
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)

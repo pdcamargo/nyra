@@ -146,7 +146,7 @@ function AddMenu({
           </DropdownMenuSub>
         )}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => runCommand('search.inSession')}>
+        <DropdownMenuItem onSelect={() => void runCommand('search.inSession')}>
           <Search />
           Find in conversation
           <CommandKbd id="search.inSession" className="ml-auto" />
@@ -155,7 +155,7 @@ function AddMenu({
             these two were the only ones sharing a group, which read as an
             oversight rather than as a grouping. */}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => runCommand('session.copy')}>
+        <DropdownMenuItem onSelect={() => void runCommand('session.copy')}>
           <ClipboardCopy />
           Copy as markdown
           <CommandKbd id="session.copy" className="ml-auto" />

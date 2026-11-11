@@ -2,7 +2,6 @@ import React from 'react'
 import { cn } from 'cn'
 import { chordParts, formatChord, type Chord } from '../../lib/keys'
 import { useChordFor } from '../../store/shortcuts'
-import type { CommandId } from '../../commands/registry'
 
 /**
  * A chord, rendered as keycaps.
@@ -45,7 +44,8 @@ export function CommandKbd({
   id,
   className
 }: {
-  id: CommandId
+  /** Any registered command, built in or not. */
+  id: string
   className?: string
 }): React.JSX.Element | null {
   const chord = useChordFor(id)
@@ -53,7 +53,7 @@ export function CommandKbd({
 }
 
 /** The plain-text form, for a tooltip or an aria-label. */
-export function useChordLabel(id: CommandId | undefined): string {
+export function useChordLabel(id: string | undefined): string {
   const chord = useChordFor(id)
   return chord ? formatChord(chord) : ''
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { NEW_TAB_CHOICES } from '@renderer/components/panelTabs/tabs'
-import { COMMANDS_BY_ID } from '@renderer/commands/registry'
+import { getCommand } from '@renderer/commands/registry'
 import { render, screen } from '@testing-library/react'
 import { Button } from '../../renderer/src/components/ui/button'
 import { Badge } from '../../renderer/src/components/ui/badge'
@@ -50,7 +50,7 @@ describe('what the panel offers to create', () => {
 
   it('offers nothing the command palette cannot also run', () => {
     for (const choice of NEW_TAB_CHOICES) {
-      expect(COMMANDS_BY_ID.has(choice.command)).toBe(true)
+      expect(getCommand(choice.command)).toBeDefined()
     }
   })
 })

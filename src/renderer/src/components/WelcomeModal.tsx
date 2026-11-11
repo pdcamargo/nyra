@@ -3,7 +3,7 @@ import Modal from './Modal'
 import { CircleCheckBig, TriangleAlert } from 'lucide-react'
 import { useSettingsStore } from '../store/settings'
 import { useShortcutsStore, chordFor } from '../store/shortcuts'
-import { COMMANDS_BY_ID, type CommandId } from '../commands/registry'
+import { getCommand, type CommandId } from '../commands/registry'
 import { formatChord } from '../lib/keys'
 
 type Step = 1 | 2
@@ -186,7 +186,7 @@ function StepTips(): React.JSX.Element {
   const overrides = useShortcutsStore((s) => s.overrides)
   const tips = TIP_COMMANDS.map((id) => {
     const chord = chordFor(id, overrides)
-    return { keys: chord ? formatChord(chord) : '—', label: COMMANDS_BY_ID.get(id)!.label }
+    return { keys: chord ? formatChord(chord) : '—', label: getCommand(id)!.label }
   })
 
   return (
