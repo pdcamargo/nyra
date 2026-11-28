@@ -30,13 +30,12 @@ export default function ImageLightbox(): React.JSX.Element | null {
    * `session.abort` holds bare Escape with `allowInInput`, on a bubble-phase
    * window listener — so without this, looking at a screenshot and pressing
    * Escape to put it away would kill whatever Claude was in the middle of. Same
-   * shape as `PermissionDialog`: capture phase, `stopImmediatePropagation`, so
+   * shape as `PermissionDock`: capture phase, `stopImmediatePropagation`, so
    * the key is spent here and goes no further. Radix would close the dialog on
    * its own, but it does not stop the event, which is the whole problem.
    *
-   * Like that one, this assumes it is the topmost modal while open. A permission
-   * prompt arriving over an open lightbox would be the case to revisit, and the
-   * answer there is a modal stack rather than a second copy of this.
+   * The dock stands aside while any dialog is open, so a permission prompt
+   * waiting under the lightbox does not take this Escape as a denial.
    */
   useEffect(() => {
     if (!image) return

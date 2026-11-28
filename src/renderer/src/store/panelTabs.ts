@@ -99,6 +99,12 @@ export type FlowRunPanelTab = { kind: 'flowRun'; id: string; executionId: string
  *  the request is a tool call held open, and does not survive a restart. */
 export type ChatRequestPanelTab = { kind: 'chatRequest'; id: string; requestId: string }
 
+/** The whole of a permission prompt the composer is asking about: the full
+ *  diff, or the full command. Like `chatRequest`, opened from the composer and
+ *  by nothing else, one per chat, and not restored — the prompt does not survive
+ *  a restart. Closed once the prompt is answered. */
+export type PermissionPanelTab = { kind: 'permission'; id: string; toolId: string }
+
 export type PanelTab =
   | BrowserPanelTab
   | FlowRunPanelTab
@@ -109,6 +115,7 @@ export type PanelTab =
   | DesignPanelTab
   | QuestionnairePanelTab
   | ChatRequestPanelTab
+  | PermissionPanelTab
 
 export type ChatPanelTabs = {
   /** The strip, in the order it is drawn. Ours, not the sidecar's. */
@@ -148,6 +155,7 @@ export const designKey = (id: string): string => `design:${id}`
 export const questionnaireKey = (id: string): string => `questionnaire:${id}`
 export const flowRunKey = (id: string): string => `flowRun:${id}`
 export const chatRequestKey = (id: string): string => `chatRequest:${id}`
+export const permissionTabKey = (id: string): string => `permission:${id}`
 
 export function tabKey(tab: PanelTab): string {
   switch (tab.kind) {
@@ -167,6 +175,8 @@ export function tabKey(tab: PanelTab): string {
       return flowRunKey(tab.id)
     case 'chatRequest':
       return chatRequestKey(tab.id)
+    case 'permission':
+      return permissionTabKey(tab.id)
     default:
       return changesKey(tab.id)
   }
@@ -469,6 +479,9 @@ type PanelTabsStore = {
   openPlanTab: (sessionId: string, toolId: string) => string
   /** A chat request's prompt, retargeting the row already in the strip. */
   openChatRequestTab: (sessionId: string, requestId: string) => string
+  /** A permission prompt's full diff or command, retargeting the row already
+   *  in the strip. */
+  openPermissionTab: (sessionId: string, toolId: string) => string
   /** This chat's subagents, reusing the row already in the strip. `focus` is null
    *  for the list and a `Task` toolId for one agent's stream — the same action
    *  drives the summary row, the "See all" header and the back arrow. */
@@ -845,6 +858,32 @@ export const usePanelTabsStore = create<PanelTabsStore>()(
           return key
         }
         const tab: ChatRequestPanelTab = { kind: 'chatRequest', id: nextFileTabId(), requestId }
+        set((s) =>
+          patch(s, sessionId, (ws) => ({
+            ...ws,
+            tabs: [...ws.tabs, tab],
+            activeKey: tabKey(tab)
+          }))
+        )
+        return tabKey(tab)
+      },
+
+      openPermissionTab: (sessionId, toolId) => {
+        const existing = (get().bySession[sessionId] ?? EMPTY_PANEL_TABS).tabs.find(
+          (t): t is PermissionPanelTab => t.kind === 'permission'
+        )
+        if (existing) {
+          const key = tabKey(existing)
+          set((s) =>
+            patch(s, sessionId, (ws) => ({
+              ...ws,
+              tabs: ws.tabs.map((t) => (t.kind === 'permission' ? { ...t, toolId } : t)),
+              activeKey: key
+            }))
+          )
+          return key
+        }
+        const tab: PermissionPanelTab = { kind: 'permission', id: nextFileTabId(), toolId }
         set((s) =>
           patch(s, sessionId, (ws) => ({
             ...ws,

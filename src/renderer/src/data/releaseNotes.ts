@@ -10,7 +10,8 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     date: '',
     notes: [
       "Projects can have a Setup script that runs in each new worktree before Claude starts, like npm install. Set it in Project settings, or commit a .nyra/scripts.json to the repo, which takes priority. $NYRA_ROOT_PATH points at the project's own folder, so setup can copy your .env. If setup fails, you can retry or start Claude anyway",
-      "A Run button in the title bar starts the project's Run script in the chat's folder, so each worktree chat gets its own dev server. Its port shows up as a pill that opens in the browser, and the server keeps running when you close the terminal. The first time, Run offers the dev script from your package.json"
+      "A Run button in the title bar starts the project's Run script in the chat's folder, so each worktree chat gets its own dev server. Its port shows up as a pill that opens in the browser, and the server keeps running when you close the terminal. The first time, Run offers the dev script from your package.json",
+      'Tool approvals now show at the top of the composer instead of in a dialog, which could cut off its own buttons on a wide diff. An edit shows the first lines of its diff and how many lines it adds and removes, and Open full diff shows the rest in the side panel. To say no and explain why, type it in the composer and press Enter'
     ]
   },
   {

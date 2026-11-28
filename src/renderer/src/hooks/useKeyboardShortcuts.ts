@@ -41,7 +41,7 @@ export function resolveCommandForEvent(
 
 export function useKeyboardShortcuts(): void {
   useEffect(() => {
-    // Bubble phase on purpose. PermissionDialog listens in the capture phase and
+    // Bubble phase on purpose. PermissionDock listens in the capture phase and
     // calls stopImmediatePropagation so its Enter/Escape outrank the global
     // abort, and the rebinding field stops propagation to shield itself.
     const handler = (e: KeyboardEvent): void => {

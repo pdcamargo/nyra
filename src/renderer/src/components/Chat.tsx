@@ -64,9 +64,8 @@ import { turnFolds, type TurnFold } from '../lib/turnFolds'
 import SubagentChip from './SubagentChip'
 import BackgroundChip from './BackgroundChip'
 import { isBackgroundCall } from '../lib/backgroundCalls'
-import PermissionDialog, { type PermissionRequest } from './PermissionDialog'
-import { usePendingPermissionsStore } from '../store/pendingPermissions'
-import ChatInput from './ChatInput'
+import { usePendingPermissionsStore, type PermissionRequest } from '../store/pendingPermissions'
+import ChatInput, { type PermissionAnswers } from './ChatInput'
 import EditMessageBox from './EditMessageBox'
 import TaskStrip from './TaskStrip'
 import ZoomableImage from './ZoomableImage'
@@ -93,7 +92,8 @@ import { useLoopsStore } from '../store/loops'
 import { noteCommandDetails, noteSlashCommands, type CommandDetail } from '../lib/slashCommands'
 import { noteModelId, noteModelVersion, noteOfferedModels } from '../store/modelVersions'
 import type { OfferedModel } from '../lib/models'
-import { openFileInPanel } from '../lib/openFile'
+import { closeAnsweredPermissionTabs, openFileInPanel } from '../lib/openFile'
+import { denialPreamble } from '../lib/permissionPreview'
 import SelectionAnnotator from './annotations/SelectionAnnotator'
 import PromptTimeline from './PromptTimeline'
 import SideQuestionSheet from './SideQuestionSheet'
@@ -319,10 +319,14 @@ export default function Chat(): React.JSX.Element {
     [summaryOpen, pipVisible, chatWidth]
   )
   const thinkingSince = useRunningStore((s) => s.thinkingSince)
-  const [permissionQueue, setPermissionQueue] = useState<(PermissionRequest & { nyraSessionId?: string })[]>([])
-  // The rail says which chats are stopped on a prompt; the queue is only here.
-  // Emptied on unmount, because the queue goes with this component.
-  useEffect(() => usePendingPermissionsStore.getState().publish(permissionQueue), [permissionQueue])
+  const [permissionQueue, setPermissionQueue] = useState<PermissionRequest[]>([])
+  // The rail says which chats are stopped on a prompt, and the side panel shows
+  // a prompt's whole diff; the queue is only here. Emptied on unmount, because
+  // the queue goes with this component.
+  useEffect(() => {
+    usePendingPermissionsStore.getState().publish(permissionQueue)
+    closeAnsweredPermissionTabs(new Set(permissionQueue.map((p) => p.tool_id)))
+  }, [permissionQueue])
   useEffect(() => () => usePendingPermissionsStore.getState().publish([]), [])
   const messagesRef = useRef<HTMLDivElement>(null)
   /** The virtualised list inside the scroller, whose top is offset 0 for the virtualizer. */
@@ -1891,7 +1895,7 @@ export default function Chat(): React.JSX.Element {
     })
 
     const permCleanup = window.api.claude.onPermission((raw: unknown) => {
-      const perm = raw as PermissionRequest & { nyraSessionId?: string }
+      const perm = raw as PermissionRequest
       const settings = useSettingsStore.getState()
       // Skip-all overrides everything
       if (settings.skipPermissions) {
@@ -1965,7 +1969,7 @@ export default function Chat(): React.JSX.Element {
     }
   }, [processAttachedFile])
 
-  const handlePermissionRespond = useCallback((approved: boolean): void => {
+  const handlePermissionRespond = useCallback((approved: boolean): Promise<void> => {
     // No fallback to the head of the queue. The dialog only ever renders the
     // active session's prompt, so answering anything else means a keyboard
     // shortcut silently approving a tool call in a project you aren't looking at.
@@ -1985,7 +1989,7 @@ export default function Chat(): React.JSX.Element {
     if (!approved && sid && !current?.respondTo) {
       useRunningStore.getState().endRun(sid)
     }
-    window.api.claude.respondPermission(approved, to)
+    return window.api.claude.respondPermission(approved, to)
   }, [permissionQueue, activeSessionId])
 
   const handlePermissionAllowAll = useCallback((): void => {
@@ -1997,8 +2001,8 @@ export default function Chat(): React.JSX.Element {
     }
   }, [permissionQueue, activeSessionId])
 
-  const handleAllow = useCallback(() => handlePermissionRespond(true), [handlePermissionRespond])
-  const handleDeny = useCallback(() => handlePermissionRespond(false), [handlePermissionRespond])
+  const handleAllow = useCallback(() => void handlePermissionRespond(true), [handlePermissionRespond])
+  const handleDeny = useCallback(() => void handlePermissionRespond(false), [handlePermissionRespond])
 
   const handleAlwaysAllow = useCallback((): void => {
     const current = permissionQueue.find((p) => p.nyraSessionId === activeSessionId)
@@ -2007,7 +2011,7 @@ export default function Chat(): React.JSX.Element {
     if (!autoApproveTools.includes(current.tool_name)) {
       updateSettings({ autoApproveTools: [...autoApproveTools, current.tool_name] })
     }
-    handlePermissionRespond(true)
+    void handlePermissionRespond(true)
   }, [permissionQueue, activeSessionId, updateSettings, handlePermissionRespond])
 
   /** `shown`: what the bubble says instead of `text`, for an answer to an open
@@ -2192,6 +2196,26 @@ export default function Chat(): React.JSX.Element {
     useSessionsStore.getState().setNeedsAnswer(sid, false)
     return true
   }, [])
+
+  /**
+   * No, and here is why. The denial goes first and is waited on: for Claude it
+   * ends the process, and the note is the message that resumes the
+   * conversation. Codex carries on with the turn after a decline, so there the
+   * note is steered into it, and only sent as a message if the turn has gone.
+   */
+  const handlePermissionDenyWithNote = useCallback(
+    async (note: string, images?: ImageAttachment[], files?: FileAttachment[]): Promise<void> => {
+      const current = permissionQueue.find((p) => p.nyraSessionId === activeSessionId)
+      const sid = current?.nyraSessionId
+      if (!current || !sid) return
+      const text = `${denialPreamble(current)}\n\n${note}`
+      const provider = useSessionsStore.getState().sessions.find((x) => x.id === sid)?.provider
+      await handlePermissionRespond(false)
+      if (provider === 'codex' && (await steerMessage({ text, images, files }))) return
+      void sendMessageRef.current?.(text, images, files, sid)
+    },
+    [permissionQueue, activeSessionId, handlePermissionRespond, steerMessage]
+  )
 
   /**
    * Rewind to the reply a message followed and run it from there.
@@ -2667,6 +2691,16 @@ export default function Chat(): React.JSX.Element {
 
   // Only show permission dialogs for the currently viewed session
   const currentPermission = permissionQueue.find((p) => p.nyraSessionId === activeSessionId) ?? null
+  const permissionAnswers = useMemo<PermissionAnswers>(
+    () => ({
+      allow: handleAllow,
+      deny: handleDeny,
+      denyWithNote: (note, images, files) => void handlePermissionDenyWithNote(note, images, files),
+      allowAll: handlePermissionAllowAll,
+      alwaysAllow: handleAlwaysAllow
+    }),
+    [handleAllow, handleDeny, handlePermissionDenyWithNote, handlePermissionAllowAll, handleAlwaysAllow]
+  )
   const isEmptyChat = messages.length === 0 && !isLoading
   const backdrop = useChatBackdrop(isEmptyChat)
 
@@ -3129,6 +3163,9 @@ export default function Chat(): React.JSX.Element {
           sendMessage={sendMessage}
           steerMessage={steerMessage}
           onStop={handleStopTurn}
+          permission={currentPermission}
+          permissionCount={permissionQueue.filter((p) => p.nyraSessionId === activeSessionId).length}
+          onPermission={permissionAnswers}
           pendingPlan={pendingPlan}
           onPlanAnswer={handlePlanAnswer}
           liveQuestion={pendingQuestion}
@@ -3138,17 +3175,6 @@ export default function Chat(): React.JSX.Element {
           onDeferredKeep={handleDeferredKeep}
         />
       </div>
-
-      {currentPermission && (
-        <PermissionDialog
-          permission={currentPermission}
-          queueLength={permissionQueue.filter((p) => p.nyraSessionId === activeSessionId).length}
-          onAllow={handleAllow}
-          onDeny={handleDeny}
-          onAllowAll={handlePermissionAllowAll}
-          onAlwaysAllow={handleAlwaysAllow}
-        />
-      )}
 
       <SelectionAnnotator sessionId={activeSessionId} messages={messages} />
       {statsOpen && <StatsModal onClose={() => setStatsOpen(false)} />}

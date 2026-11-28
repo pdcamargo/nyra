@@ -43,7 +43,11 @@ export default function Modal({
       <DialogContent
         ref={contentRef}
         showCloseButton={showCloseButton}
-        className={cn('max-h-[85vh] gap-0 overflow-hidden', className)}
+        // The content is a grid, and its one implicit column is `auto`: sized by
+        // the widest child's min-content. A diff table or a long path pushed it
+        // past `max-w-*`, and `overflow-hidden` cut the right edge off, buttons
+        // included. `minmax(0, 1fr)` holds the column to the dialog's width.
+        className={cn('max-h-[85vh] grid-cols-[minmax(0,1fr)] gap-0 overflow-hidden', className)}
         onOpenAutoFocus={focusContentOnOpen ? (event) => {
           event.preventDefault()
           contentRef.current?.focus({ preventScroll: true })

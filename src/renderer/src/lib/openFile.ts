@@ -173,6 +173,30 @@ export function openChatRequestInPanel(sessionId: string, requestId: string): vo
 }
 
 /**
+ * Show the whole of a permission prompt — its diff or its command — in a chat's
+ * side panel. The same terms as a chat request: read here, answered in the
+ * composer.
+ */
+export function openPermissionInPanel(sessionId: string, toolId: string): void {
+  useUiStore.getState().setRightPanelOpen(true)
+  const sizes = usePanelSizesStore.getState()
+  if (sizes.rightPanelWidth < CHANGES_MIN_WIDTH) {
+    sizes.setSize('rightPanelWidth', CHANGES_MIN_WIDTH)
+  }
+  usePanelTabsStore.getState().openPermissionTab(sessionId, toolId)
+}
+
+/** A prompt's tab goes with the prompt: once it is answered there is nothing
+ *  left on it to read. */
+export function closeAnsweredPermissionTabs(open: ReadonlySet<string>): void {
+  const store = usePanelTabsStore.getState()
+  for (const [sessionId, ws] of Object.entries(store.bySession)) {
+    const tab = ws.tabs.find((t) => t.kind === 'permission' && !open.has(t.toolId))
+    if (tab) store.closeTab(sessionId, tabKey(tab))
+  }
+}
+
+/**
  * Show this chat's subagents in the side panel.
  *
  * `focus` is null for the list and a `Task` toolId for one agent's stream. Both

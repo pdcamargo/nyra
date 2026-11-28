@@ -43,6 +43,8 @@ import DeferredTray from './DeferredTray'
 import FlowPauseDock from './flowRuns/FlowPauseDock'
 import DesktopAccessDock from './desktop/DesktopAccessDock'
 import SecretDock from './SecretDock'
+import PermissionDock from './PermissionDock'
+import type { PermissionRequest } from '../store/pendingPermissions'
 import { ChatRequestDock, StatusAccessDock } from './ChatRequestDock'
 import { startRequestOf, useChatRequestsStore } from '../store/chatRequests'
 import { answerChatStart } from '../lib/chatControl'
@@ -75,9 +77,24 @@ const EMPTY_QUEUE: QueuedMessage[] = []
 const KNOWN_COMMAND_NAMES = new Set(BUILT_IN_COMMANDS.map((c) => c.name.slice(1).split(' ')[0]))
 
 
+/** The answers to a permission prompt. Chat owns the queue, so it owns these. */
+export type PermissionAnswers = {
+  allow: () => void
+  deny: () => void
+  /** Deny, and send the note as the reason. */
+  denyWithNote: (note: string, images?: ImageAttachment[], files?: FileAttachment[]) => void
+  allowAll: () => void
+  alwaysAllow: () => void
+}
+
 type ChatInputProps = {
   cwd: string
   isLoading: boolean
+  /** The permission prompt this chat is stopped on, fused into the top of the composer. */
+  permission?: PermissionRequest | null
+  /** Prompts waiting in this chat, `permission` included. */
+  permissionCount?: number
+  onPermission?: PermissionAnswers
   /** The plan waiting on a verdict, fused into the top of the composer. */
   pendingPlan?: ToolCallMessage | null
   onPlanAnswer?: (
@@ -117,6 +134,9 @@ export default function ChatInput({
   sendMessage,
   steerMessage,
   onStop,
+  permission = null,
+  permissionCount = 0,
+  onPermission,
   pendingPlan = null,
   onPlanAnswer,
   liveQuestion = null,
@@ -640,9 +660,16 @@ export default function ChatInput({
       picks: qs.picks,
       typed: qs.typed,
       page: qs.page,
-      chatRequest: chatRequest?.requestId ?? null
+      chatRequest: chatRequest?.requestId ?? null,
+      permission: permission && !permission.respondTo ? permission.tool_id : null
     })
     if (intent.kind === 'none') return
+    if (intent.kind === 'deny-permission') {
+      setInput('')
+      const { images, files } = takeAttachments()
+      onPermission?.denyWithNote(intent.note, images, files)
+      return
+    }
     if (intent.kind === 'decline-chat') {
       setInput('')
       if (activeSessionId) {
@@ -810,6 +837,8 @@ export default function ChatInput({
     question,
     pendingPlan,
     chatRequest,
+    permission,
+    onPermission,
     activeSessionId,
     onQuestionAnswer,
     onPlanAnswer,
@@ -1232,6 +1261,21 @@ export default function ChatInput({
             they ever were, the question is the one that stops the turn. */}
         {/* Claude is waiting on this before it touches another app, so it goes
             where its own questions go. */}
+        {/* A tool call waiting on a yes: the turn is parked on it, and the field
+            below is its "no, because". */}
+        {activeSessionId && permission && onPermission && (
+          <PermissionDock
+            sessionId={activeSessionId}
+            permission={permission}
+            count={permissionCount}
+            text={input}
+            onAllow={onPermission.allow}
+            onDeny={onPermission.deny}
+            onDenyWithNote={() => void handleSend()}
+            onAllowAll={onPermission.allowAll}
+            onAlwaysAllow={onPermission.alwaysAllow}
+          />
+        )}
         {activeSessionId && <DesktopAccessDock sessionId={activeSessionId} />}
         {/* The same for a key Claude needs: the turn waits on it, and the field
             has to be what a paste lands in, not the composer below. */}
@@ -1323,7 +1367,7 @@ export default function ChatInput({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           placeholder={
-            chatRequest
+            chatRequest || (permission && !permission.respondTo)
               ? 'Or tell Claude why not…'
               : question
               ? 'I want something else…'

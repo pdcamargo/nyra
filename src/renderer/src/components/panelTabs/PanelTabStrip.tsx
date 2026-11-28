@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Bot, FileDiff, FileText, Frame, Globe, ListChecks, Loader2, MessageCircleQuestion, MessageSquarePlus, SwatchBook, Workflow, X } from 'lucide-react'
+import { Bot, FileDiff, FileText, Frame, Globe, ListChecks, Loader2, MessageCircleQuestion, MessageSquarePlus, ShieldQuestion, SwatchBook, Workflow, X } from 'lucide-react'
 import NewTabMenu from './NewTabMenu'
 import type { NewTabKind } from './tabs'
 import { tabKey, type PanelTab } from '../../store/panelTabs'
@@ -91,7 +91,9 @@ export default function PanelTabStrip({
                         ? (flowRuns[tab.executionId]?.workflowName ?? 'Flow run')
                         : tab.kind === 'chatRequest'
                           ? 'New chat request'
-                          : (basename(tab.path) ?? 'Open file')
+                          : tab.kind === 'permission'
+                            ? 'Permission'
+                            : (basename(tab.path) ?? 'Open file')
         const hint =
           tab.kind === 'browser'
             ? live?.url
@@ -111,6 +113,8 @@ export default function PanelTabStrip({
                       ? 'A flow run this chat started or is answering'
                     : tab.kind === 'chatRequest'
                       ? 'The chat Claude wants to start, word for word'
+                    : tab.kind === 'permission'
+                      ? 'What the permission prompt in the composer is asking about'
                     : tab.preview
                       ? `${tab.path ?? 'No file open'} — double-click to keep it open`
                       : (tab.path ?? 'No file open')
@@ -209,6 +213,8 @@ export default function PanelTabStrip({
               <Workflow className="size-3 shrink-0 text-muted-foreground" />
             ) : tab.kind === 'chatRequest' ? (
               <MessageSquarePlus className="size-3 shrink-0 text-info" />
+            ) : tab.kind === 'permission' ? (
+              <ShieldQuestion className="size-3 shrink-0 text-warning" />
             ) : (
               <FileText className="size-3 shrink-0 text-muted-foreground" />
             )}

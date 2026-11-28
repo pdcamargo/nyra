@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { extractPlan, computeDiffHeight } from '../../renderer/src/utils/permission'
+import { extractPlan } from '../../renderer/src/utils/permission'
 
 describe('extractPlan', () => {
   it('returns the plan string when input.plan is set', () => {
@@ -31,22 +31,5 @@ describe('extractPlan', () => {
   it('returns empty string for null/undefined input', () => {
     expect(extractPlan(null)).toBe('')
     expect(extractPlan(undefined)).toBe('')
-  })
-})
-
-describe('computeDiffHeight', () => {
-  it('clamps to a minimum of 240', () => {
-    expect(computeDiffHeight(400)).toBe(240)
-    expect(computeDiffHeight(0)).toBe(240)
-  })
-
-  it('caps at 600 on tall viewports', () => {
-    expect(computeDiffHeight(1200)).toBe(600)
-    expect(computeDiffHeight(2000)).toBe(600)
-  })
-
-  it('uses viewport - 280 in the middle range', () => {
-    expect(computeDiffHeight(700)).toBe(420)
-    expect(computeDiffHeight(800)).toBe(520)
   })
 })

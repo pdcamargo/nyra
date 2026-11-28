@@ -25,7 +25,9 @@ export type DiffViewerProps = {
   filePath: string
   original: string
   modified: string
-  height?: number
+  /** The most it grows to before it scrolls. Null for no cap, where the caller
+   *  is the thing that scrolls — a side panel tab. */
+  height?: number | null
   renderSideBySide?: boolean
 }
 
@@ -55,7 +57,7 @@ export default function DiffViewer({
         <span className="truncate font-mono text-[10px] text-muted-foreground">{fileName}</span>
         <span className="ml-auto truncate text-[10px] text-muted-foreground">{filePath}</span>
       </div>
-      <div style={{ maxHeight: height }} className="nyra-diff overflow-auto">
+      <div style={height === null ? undefined : { maxHeight: height }} className="nyra-diff overflow-auto">
         <DiffView
           data={data}
           diffViewMode={renderSideBySide ? DiffModeEnum.Split : DiffModeEnum.Unified}

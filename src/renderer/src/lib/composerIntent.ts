@@ -23,6 +23,8 @@ export type ComposerIntent =
   | { kind: 'keep-planning'; toolId: string; path?: string; note: string }
   /** A chat Claude wants to start, and what you typed is why not. */
   | { kind: 'decline-chat'; requestId: string; note: string }
+  /** A tool waiting on permission, and what you typed is why not. */
+  | { kind: 'deny-permission'; toolId: string; note: string }
   /** A question is live but nothing has been said yet — Enter does nothing. */
   | { kind: 'none' }
 
@@ -38,9 +40,17 @@ export function composerIntent(opts: {
   page?: number
   /** A chat Claude is waiting to be allowed to start, by request id. */
   chatRequest?: string | null
+  /** A tool call waiting on permission that takes a note, by tool id. */
+  permission?: string | null
 }): ComposerIntent {
-  const { text, question, plan, picks, typed = {}, page = 0, chatRequest = null } = opts
+  const { text, question, plan, picks, typed = {}, page = 0, chatRequest = null, permission = null } = opts
   const typedNow = text.trim()
+
+  // A permission prompt has the turn parked on it right now — nothing else
+  // moves until it is answered — so it is the first thing words can be about.
+  if (permission && typedNow.length > 0) {
+    return { kind: 'deny-permission', toolId: permission, note: typedNow }
+  }
 
   // First: the request is a tool call holding this turn open right now, which
   // a question or a plan cannot be at the same time. Like a plan, words here

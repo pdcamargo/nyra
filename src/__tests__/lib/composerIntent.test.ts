@@ -195,3 +195,19 @@ describe('a chat Claude wants to start', () => {
     })
   })
 })
+
+describe('a permission prompt in the composer', () => {
+  it('takes what is typed as the reason for saying no', () => {
+    expect(composerIntent({ text: '  use the SDK  ', question: null, plan: null, picks: {}, permission: 't1' })).toEqual({
+      kind: 'deny-permission',
+      toolId: 't1',
+      note: 'use the SDK'
+    })
+  })
+
+  it('does nothing special with an empty composer', () => {
+    expect(composerIntent({ text: '  ', question: null, plan: null, picks: {}, permission: 't1' })).toEqual({
+      kind: 'message'
+    })
+  })
+})
