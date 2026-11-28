@@ -120,12 +120,19 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
       - name: Write latest.json
         run: node scripts/release-manifest.mjs --from dist
+      # The app's own notes for this version, from releaseNotes.ts. Written
+      # outside dist/ so it is not uploaded as an asset.
+      - name: Write the release notes
+        run: node --experimental-strip-types scripts/release-body.mjs > notes.md
       # Re-running a failed publish finds the draft it made last time and fills it
       # in, rather than failing on a release that already exists.
       - name: Upload to a draft release
@@ -133,7 +140,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --draft --title "$TAG" --generate-notes --verify-tag
+            gh release create "$TAG" dist/* --draft --title "$TAG" --notes-file notes.md --verify-tag
           fi
       - name: Publish
         run: gh release edit "$TAG" --draft=false --latest
