@@ -2,6 +2,9 @@
 /**
  * The Windows half of a release: `npm run release:windows`, after the Mac's.
  *
+ * A fallback now. `.github/workflows/release.yml` builds and publishes both
+ * platforms from the tag, so this is only for a release cut by hand.
+ *
  * The Mac bumps the version, tags it, pushes, and creates the GitHub release
  * with its own `latest.json`. This builds the same tag on Windows, adds the
  * `windows-x86_64` entry to that manifest, and uploads the installer, its

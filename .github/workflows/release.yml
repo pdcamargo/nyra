@@ -1,0 +1,139 @@
+name: Release
+
+# Cut by pushing a version tag, which `npm run release` does: it bumps the
+# version, commits, tags and pushes. Everything after that happens here, so no
+# release is built on anyone's machine.
+#
+# Both platforms build the tagged commit, and one job publishes them together:
+# the release starts as a draft, gets every asset and a `latest.json` naming
+# both platforms, and only then goes public. The updater reads
+# `releases/latest/download/latest.json`, so it never sees a half-made release.
+on:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      # The tag names the version the updater will advertise; the app reports the
+      # one in tauri.conf.json. If they differ, every copy is offered the same
+      # update forever (see scripts/sync-version.mjs).
+      - name: Tag matches the version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg=$(node -p "require('./package.json').version")
+          conf=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ "$tag" != "$pkg" ] || [ "$tag" != "$conf" ]; then
+            echo "Tag $GITHUB_REF_NAME, package.json $pkg, tauri.conf.json $conf: they must agree." >&2
+            exit 1
+          fi
+      - name: Typecheck
+        run: npx tsc --noEmit -p tsconfig.web.json && npx tsc --noEmit -p packages/design/tsconfig.json
+      - name: Frontend tests
+        run: npm test
+      - name: Backend tests
+        run: npm run test:rust
+
+  # Windows builds without running the suites: they still carry failures of
+  # their own (CRLF and POSIX-path assumptions), and the job above has already
+  # tested this exact commit.
+  build:
+    needs: test
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos
+          - os: windows-latest
+            name: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Build
+        run: npm run build
+        env:
+          # The Developer certificate as a base64 .p12: the bundler imports it
+          # into a keychain of its own and signs with APPLE_SIGNING_IDENTITY.
+          # It must be the same certificate the Mac builds have always used, or
+          # every macOS privacy grant is asked for again (scripts/build-app.mjs).
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      # One flat folder per platform, named the way the release has always named
+      # them, so the publish job can merge them without caring which is which.
+      - name: Gather the release files
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          bundle=src-tauri/target/release/bundle
+          mkdir -p out
+          if [ "${{ matrix.name }}" = macos ]; then
+            cp "$bundle"/macos/*.app.tar.gz "$bundle"/macos/*.app.tar.gz.sig "$bundle"/dmg/*_"$version"_*.dmg out/
+          else
+            cp "$bundle"/nsis/*_"$version"_x64-setup.exe "$bundle"/nsis/*_"$version"_x64-setup.exe.sig out/
+          fi
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write latest.json
+        run: node scripts/release-manifest.mjs --from dist
+      # Re-running a failed publish finds the draft it made last time and fills it
+      # in, rather than failing on a release that already exists.
+      - name: Upload to a draft release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --draft --title "$TAG" --generate-notes --verify-tag
+          fi
+      - name: Publish
+        run: gh release edit "$TAG" --draft=false --latest

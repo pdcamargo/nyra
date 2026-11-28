@@ -44,9 +44,26 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)))
 
 const line = (path) => (existsSync(path) ? readFileSync(path, 'utf8').trim() : '')
 
+// The release workflow passes both as secrets, with the certificate itself in
+// APPLE_CERTIFICATE, which the bundler imports into a keychain of its own. On a
+// Mac at a desk they come from the two files instead.
 const identityFile = join(homedir(), '.nyra', 'signing-identity')
-const identity = line(identityFile)
-const updaterKey = line(join(homedir(), '.tauri', 'nyra-updater.key'))
+const identity = process.env.APPLE_SIGNING_IDENTITY || line(identityFile)
+const updaterKey = process.env.TAURI_SIGNING_PRIVATE_KEY || line(join(homedir(), '.tauri', 'nyra-updater.key'))
+
+// Locally, a missing secret is a warning and an ad-hoc or unsigned build. In CI
+// that build would be published, so it is a failure: an ad-hoc Mac build re-asks
+// every privacy grant, and an unsigned updater artifact can never be installed.
+if (process.env.CI) {
+  const missing = [
+    process.platform === 'darwin' && !identity && 'APPLE_SIGNING_IDENTITY',
+    !updaterKey && 'TAURI_SIGNING_PRIVATE_KEY'
+  ].filter(Boolean)
+  if (missing.length > 0) {
+    console.error(`Refusing to build a release without ${missing.join(' and ')}.`)
+    process.exit(1)
+  }
+}
 
 if (identity) {
   console.log(`signing as ${identity}`)

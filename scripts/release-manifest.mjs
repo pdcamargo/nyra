@@ -12,6 +12,10 @@
  * comes second (`npm run release:windows`): it downloads the manifest the Mac
  * published and adds its own entry, so neither platform's users are ever handed
  * a manifest that has forgotten the other.
+ *
+ * The release workflow does it in one go instead: `--from <dir>` reads every
+ * platform's updater artifact and signature out of the folder its publish job
+ * gathered them in, and writes `<dir>/latest.json` naming all of them.
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync, readdirSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -36,6 +40,38 @@ const PLATFORMS = {
     artifact: (f) => f.endsWith(`_${version}_x64-setup.exe`),
     merge: true
   }
+}
+
+const from = process.argv.indexOf('--from')
+if (from !== -1) {
+  fromFolder(process.argv[from + 1])
+  process.exit(0)
+}
+
+/**
+ * Every platform, from one folder. Both are required: a manifest missing one
+ * would leave that platform's users on the old version without a word.
+ */
+function fromFolder(dir) {
+  if (!dir || !existsSync(dir)) {
+    console.error(`--from needs the folder the artifacts were gathered in; got ${dir ?? 'nothing'}.`)
+    process.exit(1)
+  }
+  const files = readdirSync(dir)
+  const manifest = { version, pub_date: new Date().toISOString(), platforms: {} }
+  for (const { key, artifact } of Object.values(PLATFORMS)) {
+    const archive = files.find(artifact)
+    if (!archive || !files.includes(`${archive}.sig`)) {
+      console.error(`No ${key} updater artifact for v${version} with a .sig beside it in ${dir}.`)
+      process.exit(1)
+    }
+    manifest.platforms[key] = {
+      signature: readFileSync(join(dir, `${archive}.sig`), 'utf8').trim(),
+      url: `https://github.com/${repo}/releases/download/v${version}/${archive}`
+    }
+  }
+  writeFileSync(join(dir, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n')
+  console.log(`${dir}/latest.json → v${version}: ${Object.keys(manifest.platforms).join(', ')}`)
 }
 
 const platform = PLATFORMS[process.platform]

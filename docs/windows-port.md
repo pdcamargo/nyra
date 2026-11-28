@@ -134,8 +134,11 @@ other apps" on, in a new chat:
 
 ## Releasing for Windows
 
-This comes after the checklist passes. Today `npm run gh-release` uploads only
-the `.dmg`, and `latest.json` has no `windows-x86_64` entry, so the updater
-cannot serve Windows. Both have to change, along with the release flow.
-Authenticode signing is separate from the macOS identity in
-`~/.nyra/signing-identity`.
+`.github/workflows/release.yml` builds Windows alongside the Mac on every
+version tag (`npm run release`), and its publish job writes one `latest.json`
+with both the `darwin-aarch64` and `windows-x86_64` entries. The installer is
+not Authenticode-signed: that is separate from the macOS identity, and would be
+another secret in the same workflow.
+
+`npm run release:windows` is the older local path, for a release cut without
+the workflow.
