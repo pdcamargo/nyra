@@ -58,7 +58,9 @@ jobs:
   build:
     needs: test
     strategy:
-      fail-fast: true
+      # Publishing needs both, but a failure on one should not cancel the other
+      # before it has shown whether it would have worked.
+      fail-fast: false
       matrix:
         include:
           - os: macos-latest

@@ -23,7 +23,7 @@
     "release:minor": "npm test && npm run test:rust && npm version minor && git push && git push --tags",
     "release:major": "npm test && npm run test:rust && npm version major && git push && git push --tags",
     "version": "node scripts/sync-version.mjs && node scripts/add-release-note.js",
-    "sidecar:install": "npm --prefix sidecar install --no-audit --no-fund",
+    "sidecar:install": "cd sidecar && npm install --no-audit --no-fund",
     "postinstall": "npm run sidecar:install",
     "release:manifest": "node scripts/release-manifest.mjs",
     "release:windows": "node scripts/release-windows.mjs",
